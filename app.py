@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import os
+import time
 
 import numpy as np
 import plotly.graph_objects as go
@@ -16,100 +17,142 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 PURPLE, PURPLE_L, GREEN, DARK = "#5b3fa6", "#b9a7e8", "#10a37f", "#1b1535"
 MIN_CONFIDENCE = 55.0      # below this the result is shown as "uncertain"
 MAX_COLORFUL = 0.12        # MRI slices are (almost) grayscale; photos are colourful
+SCAN_SECONDS = 6.0         # length of the scanning animation
 
 # ------------------------------------------------------------------ styling
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 html, body, [class*="css"], .stApp {font-family:'Plus Jakarta Sans',sans-serif;}
-.stApp {background:radial-gradient(1000px 500px at 85% -10%,#e2d8fb 0%,transparent 60%),
-        radial-gradient(800px 500px at -10% 30%,#d9ecfb 0%,transparent 55%),#f4f1fb; color:#1b1535;}
-.block-container {max-width:1180px; padding-top:1.6rem; padding-bottom:6rem;}
+.stApp {background:#f4f1fb; color:#1b1535;}
+.stApp::before {content:"";position:fixed;inset:-20%;z-index:0;pointer-events:none;
+  background:radial-gradient(600px 420px at 15% 20%,rgba(139,111,224,.24),transparent 60%),
+             radial-gradient(520px 420px at 85% 12%,rgba(125,249,255,.22),transparent 60%),
+             radial-gradient(640px 520px at 70% 88%,rgba(255,120,220,.15),transparent 60%);
+  animation:drift 18s ease-in-out infinite alternate;}
+.block-container {position:relative;z-index:1;max-width:1200px; padding-top:1.6rem; padding-bottom:6rem;}
 header[data-testid="stHeader"] {background:transparent;}
 footer, #MainMenu {visibility:hidden;}
 
+@keyframes drift {to{transform:translate3d(50px,-34px,0) scale(1.07)}}
 @keyframes flow {0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
 @keyframes spin {to{transform:rotate(360deg)}}
-@keyframes rise {from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes rise {from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @keyframes grow {from{width:0}}
 @keyframes scan {0%,100%{top:9%}50%{top:88%}}
 @keyframes pulse {0%{box-shadow:0 0 0 0 rgba(91,63,166,.55)}70%{box-shadow:0 0 0 18px rgba(91,63,166,0)}100%{box-shadow:0 0 0 0 rgba(91,63,166,0)}}
+@keyframes shimmer {0%{background-position:-200% 0}100%{background-position:200% 0}}
+@keyframes blink {50%{opacity:.35}}
+@keyframes glow {0%,100%{box-shadow:0 12px 30px rgba(40,25,90,.28),0 0 0 rgba(125,249,255,0)}50%{box-shadow:0 12px 30px rgba(40,25,90,.28),0 0 38px rgba(125,249,255,.75)}}
 
+/* ---------- hero ---------- */
 .hero {position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:24px;
-  padding:42px 50px;border-radius:30px;color:#fff;margin-bottom:26px;
-  background:linear-gradient(125deg,#120d2b,#2e2166,#4b3590,#1c1650);background-size:300% 300%;
-  animation:flow 14s ease infinite;box-shadow:0 22px 50px rgba(46,33,102,.38);}
-.hero::before {content:"";position:absolute;width:340px;height:340px;right:-90px;top:-130px;border-radius:50%;
-  background:radial-gradient(circle,rgba(125,249,255,.35),transparent 70%);}
-.hero::after {content:"";position:absolute;width:300px;height:300px;left:30%;bottom:-170px;border-radius:50%;
-  background:radial-gradient(circle,rgba(255,120,220,.28),transparent 70%);}
+  padding:48px 54px;border-radius:34px;color:#fff;margin-bottom:22px;
+  background:linear-gradient(125deg,#0d0924,#2a1d63,#4b3590,#150f45);background-size:300% 300%;
+  animation:flow 14s ease infinite;box-shadow:0 26px 60px rgba(46,33,102,.42);}
+.hero .grid {position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),
+  linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px);background-size:38px 38px;
+  -webkit-mask-image:radial-gradient(circle at 75% 35%,#000,transparent 72%);mask-image:radial-gradient(circle at 75% 35%,#000,transparent 72%);}
+.hero::before {content:"";position:absolute;width:380px;height:380px;right:-100px;top:-140px;border-radius:50%;
+  background:radial-gradient(circle,rgba(125,249,255,.4),transparent 70%);}
+.hero::after {content:"";position:absolute;width:320px;height:320px;left:28%;bottom:-180px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,120,220,.30),transparent 70%);}
 .hero > * {position:relative;z-index:1;}
-.hero .tag {display:inline-block;font-size:.78rem;font-weight:700;letter-spacing:.12em;padding:6px 14px;border-radius:99px;
-  background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25);margin-bottom:14px;color:#e8e2ff;}
-.hero h1 {margin:0 0 10px;font-size:3.2rem;font-weight:800;color:#fff;letter-spacing:-1.2px;
-  background:linear-gradient(90deg,#fff,#cfc3ff 60%,#8ff3ff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
-.hero p {margin:0;max-width:560px;font-size:1.05rem;line-height:1.65;color:#d9d2f3;}
-.ring {position:relative;width:176px;height:176px;border-radius:50%;flex-shrink:0;}
+.hero .tag {display:inline-block;font-size:.78rem;font-weight:700;letter-spacing:.14em;padding:7px 16px;border-radius:99px;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.28);margin-bottom:16px;color:#e8e2ff;backdrop-filter:blur(6px);}
+.hero h1 {margin:0 0 12px;font-size:3.5rem;font-weight:800;letter-spacing:-1.6px;line-height:1.05;
+  background:linear-gradient(90deg,#fff,#d4c8ff 55%,#8ff3ff);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
+.hero p {margin:0 0 18px;max-width:560px;font-size:1.06rem;line-height:1.65;color:#d9d2f3;}
+.hstats {display:flex;gap:10px;flex-wrap:wrap;}
+.hstats span {font-size:.82rem;font-weight:700;padding:7px 14px;border-radius:12px;color:#fff;
+  background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.22);}
+.ring {position:relative;width:190px;height:190px;border-radius:50%;flex-shrink:0;}
 .ring::before {content:"";position:absolute;inset:0;border-radius:50%;
   background:repeating-conic-gradient(#fff 0 2deg,transparent 2deg 7deg);animation:spin 22s linear infinite;}
-.ring .in {position:absolute;inset:10px;border-radius:50%;background:#fff;padding:8px;box-sizing:border-box;animation:pulse 2.8s infinite;}
+.ring::after {content:"";position:absolute;inset:-14px;border-radius:50%;border:2px dashed rgba(143,243,255,.55);animation:spin 30s linear infinite reverse;}
+.ring .in {position:absolute;inset:11px;border-radius:50%;background:#fff;padding:8px;box-sizing:border-box;animation:pulse 2.8s infinite;}
 .ring .core {width:100%;height:100%;border-radius:50%;display:flex;align-items:center;justify-content:center;
-  font-size:4.2rem;background:radial-gradient(circle,#f6e3ff,#c9b6ff);}
+  font-size:4.6rem;background:radial-gradient(circle,#f6e3ff,#b9a3ff);}
 
-.steps {display:flex;gap:12px;margin:0 0 26px;flex-wrap:wrap;}
-.step {flex:1;min-width:180px;background:rgba(255,255,255,.7);backdrop-filter:blur(8px);border-radius:16px;
-  padding:12px 16px;display:flex;align-items:center;gap:12px;box-shadow:0 4px 16px rgba(60,40,120,.07);}
-.step b {width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#5b3fa6,#8b6fe0);color:#fff;
-  display:flex;align-items:center;justify-content:center;font-size:.9rem;flex-shrink:0;}
+.steps {display:flex;gap:12px;margin:0 0 28px;flex-wrap:wrap;}
+.step {flex:1;min-width:190px;background:rgba(255,255,255,.72);backdrop-filter:blur(10px);border-radius:18px;
+  padding:13px 16px;display:flex;align-items:center;gap:12px;border:1px solid rgba(255,255,255,.9);
+  box-shadow:0 6px 20px rgba(60,40,120,.08);transition:transform .25s;}
+.step:hover {transform:translateY(-3px);}
+.step b {width:32px;height:32px;border-radius:50%;background:linear-gradient(135deg,#5b3fa6,#8b6fe0);color:#fff;
+  display:flex;align-items:center;justify-content:center;font-size:.92rem;flex-shrink:0;box-shadow:0 4px 12px rgba(91,63,166,.4);}
 .step span {font-size:.9rem;font-weight:600;color:#2e2166;}
 
-.sec {font-size:1.22rem;font-weight:800;margin:6px 0 12px;color:#1b1535;display:flex;align-items:center;gap:10px;}
-.sec::before {content:"";width:6px;height:22px;border-radius:4px;background:linear-gradient(#5b3fa6,#8ff3ff);}
-.card {background:rgba(255,255,255,.92);border-radius:24px;padding:24px 26px;margin-bottom:22px;
-  box-shadow:0 10px 30px rgba(60,40,120,.10);animation:rise .6s ease both;
-  transition:transform .25s ease,box-shadow .25s ease;border:1px solid rgba(255,255,255,.8);}
-.card:hover {transform:translateY(-3px);box-shadow:0 16px 38px rgba(60,40,120,.16);}
-.res-name {font-size:2.6rem;font-weight:800;color:#2e2166;line-height:1.1;margin-bottom:6px;}
+/* ---------- cards ---------- */
+.sec {font-size:1.25rem;font-weight:800;margin:6px 0 12px;color:#1b1535;display:flex;align-items:center;gap:10px;}
+.sec::before {content:"";width:6px;height:24px;border-radius:4px;background:linear-gradient(#5b3fa6,#8ff3ff);}
+.card {border:1.5px solid transparent;border-radius:26px;padding:26px 28px;margin-bottom:22px;
+  background:linear-gradient(rgba(255,255,255,.96),rgba(255,255,255,.96)) padding-box,
+             linear-gradient(135deg,#c9b8ff,#ffffff 45%,#9ff3ff) border-box;
+  box-shadow:0 12px 34px rgba(60,40,120,.11);animation:rise .6s ease both;
+  transition:transform .25s ease,box-shadow .25s ease;}
+.card:hover {transform:translateY(-4px);box-shadow:0 20px 44px rgba(60,40,120,.18);}
+.card.static {animation:none;}
+.res-name {font-size:2.8rem;font-weight:800;line-height:1.08;margin-bottom:6px;letter-spacing:-.8px;
+  background:linear-gradient(90deg,#2e2166,#6a4fd0);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
+.res-name.bad {background-image:linear-gradient(90deg,#9f1d2c,#e5484d);}
+.res-name.mid {background-image:linear-gradient(90deg,#a35a00,#f0a020);}
+.res-name.good {background-image:linear-gradient(90deg,#0b6b52,#16c79a);}
+.res-name, .res-name.bad, .res-name.mid, .res-name.good {-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;}
 .res-score {font-size:1.15rem;font-weight:700;color:#5b3fa6;margin-bottom:10px;}
-.res-desc {color:#3b3556;margin-bottom:14px;line-height:1.55;}
-.note {border-radius:14px;padding:14px 16px;line-height:1.55;font-size:.95rem;}
-.note.bad {background:#fde8e8;color:#8f1d1d;} .note.good {background:#e2f6ee;color:#0b6b52;}
-.note.mid {background:#fff4dd;color:#7a5200;}
+.res-desc {color:#3b3556;margin-bottom:14px;line-height:1.6;}
+.note {border-radius:16px;padding:14px 16px;line-height:1.55;font-size:.95rem;border-left:5px solid;}
+.note.bad {background:#fde8e8;color:#8f1d1d;border-color:#e5484d;} .note.good {background:#e2f6ee;color:#0b6b52;border-color:#16c79a;}
+.note.mid {background:#fff4dd;color:#7a5200;border-color:#f0a020;}
 
-.chips {display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 22px;}
-.chip {background:rgba(255,255,255,.92);border-radius:18px;padding:16px 18px;box-shadow:0 6px 20px rgba(60,40,120,.08);
-  animation:rise .6s ease both;}
-.chip small {display:block;color:#6b6585;font-size:.78rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;}
-.chip b {font-size:1.2rem;color:#2e2166;}
+.chips {display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 24px;}
+.chip {position:relative;overflow:hidden;background:rgba(255,255,255,.95);border-radius:20px;padding:18px 20px;
+  box-shadow:0 8px 24px rgba(60,40,120,.09);animation:rise .6s ease both;transition:transform .25s;}
+.chip:hover {transform:translateY(-4px);}
+.chip::after {content:"";position:absolute;left:0;right:0;bottom:0;height:4px;background:linear-gradient(90deg,#5b3fa6,#8ff3ff);}
+.chip i {font-style:normal;font-size:1.3rem;display:block;margin-bottom:4px;}
+.chip small {display:block;color:#6b6585;font-size:.74rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;margin-bottom:3px;}
+.chip b {font-size:1.25rem;color:#2e2166;}
 @media (max-width:800px){.chips{grid-template-columns:repeat(2,1fr);}}
 
-.row {margin-bottom:15px;}
-.row .t {display:flex;justify-content:space-between;font-weight:600;font-size:.95rem;margin-bottom:5px;color:#1b1535;}
+.row {margin-bottom:16px;}
+.row .t {display:flex;justify-content:space-between;font-weight:600;font-size:.95rem;margin-bottom:6px;color:#1b1535;}
 .row.top .t {font-weight:800;}
-.track {height:11px;border-radius:99px;background:#ece7f8;overflow:hidden;}
-.fill {height:100%;border-radius:99px;animation:grow 1.2s cubic-bezier(.2,.8,.2,1);}
+.track {height:12px;border-radius:99px;background:#ece7f8;overflow:hidden;}
+.fill {height:100%;border-radius:99px;animation:grow 1.3s cubic-bezier(.2,.8,.2,1);}
+.fill.top {background:linear-gradient(90deg,#5b3fa6,#8b6fe0,#5b3fa6) !important;background-size:200% 100%;animation:grow 1.3s cubic-bezier(.2,.8,.2,1),shimmer 3s linear infinite;}
 
-.ph {display:flex;justify-content:center;margin:18px 0 6px;}
-.pring {position:relative;width:310px;height:310px;border-radius:50%;padding:11px;box-sizing:border-box;
+/* ---------- scan preview ---------- */
+.ph {display:flex;flex-direction:column;align-items:center;margin:18px 0 6px;}
+.pring {position:relative;width:320px;height:320px;border-radius:50%;padding:11px;box-sizing:border-box;
   background:repeating-conic-gradient(#1b1535 0 2deg,#fff 2deg 6deg);box-shadow:0 12px 30px rgba(40,25,90,.28);}
+.pring.busy {animation:glow 1.6s ease-in-out infinite;}
 .pring .pin {position:relative;width:100%;height:100%;border-radius:50%;background:#1b1535;padding:9px;box-sizing:border-box;overflow:hidden;}
 .pring img {width:100%;height:100%;border-radius:50%;object-fit:cover;display:block;}
-.pring .scanline {position:absolute;left:8%;right:8%;height:3px;border-radius:3px;z-index:3;
-  background:linear-gradient(90deg,transparent,#7df9ff,transparent);box-shadow:0 0 16px 3px #7df9ff;animation:scan 2.8s ease-in-out infinite;}
+.pring.busy img {filter:saturate(1.2) contrast(1.08) brightness(1.05);}
+.pring .scanline {position:absolute;left:6%;right:6%;height:4px;border-radius:4px;z-index:3;
+  background:linear-gradient(90deg,transparent,#7df9ff,transparent);box-shadow:0 0 20px 5px #7df9ff;animation:scan 1.9s ease-in-out infinite;}
+.pring .tint {position:absolute;inset:9px;border-radius:50%;z-index:2;
+  background:linear-gradient(180deg,rgba(125,249,255,.20),transparent 40%,rgba(125,249,255,.12));}
+.pill {margin-top:14px;display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:.9rem;padding:8px 18px;border-radius:99px;}
+.pill.ok {background:#e2f6ee;color:#0b6b52;} .pill.busy {background:#e8e2ff;color:#4b3590;}
+.pill.busy::before {content:"";width:9px;height:9px;border-radius:50%;background:#5b3fa6;animation:blink 1s infinite;}
 .cap {text-align:center;color:#6b6585;font-size:.85rem;margin-top:8px;}
 
-.tcard {background:#fff;border-radius:18px;padding:18px 20px;height:100%;box-shadow:0 6px 20px rgba(60,40,120,.08);
-  border-top:5px solid #b9a7e8;transition:transform .25s;animation:rise .6s ease both;}
-.tcard:hover {transform:translateY(-4px);} .tcard.det {border-top-color:#5b3fa6;}
-.tcard h4 {margin:0 0 6px;font-size:1.05rem;color:#2e2166;}
-.tcard p {margin:0 0 10px;font-size:.9rem;line-height:1.5;color:#3b3556;}
-.badge {display:inline-block;font-size:.72rem;font-weight:700;padding:3px 10px;border-radius:99px;}
-.badge.y {background:#e6defa;color:#4b3590;} .badge.n {background:#f0eef4;color:#7a7493;}
+/* scanning progress card */
+.pbar {height:14px;border-radius:99px;background:#ece7f8;overflow:hidden;margin:6px 0 18px;}
+.pbar div {height:100%;border-radius:99px;background:linear-gradient(90deg,#5b3fa6,#8ff3ff,#5b3fa6);background-size:200% 100%;animation:shimmer 1.6s linear infinite;}
+.stl {list-style:none;margin:0;padding:0;}
+.stl li {display:flex;align-items:center;gap:12px;padding:7px 0;font-weight:600;font-size:.97rem;color:#9a94b5;}
+.stl li b {width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:.75rem;background:#ece7f8;color:#9a94b5;}
+.stl li.done {color:#0b6b52;} .stl li.done b {background:#16c79a;color:#fff;}
+.stl li.now {color:#2e2166;} .stl li.now b {background:#5b3fa6;color:#fff;animation:blink 1s infinite;}
 
-/* uploader (readable in any Streamlit theme) */
-[data-testid="stFileUploader"] section {background:rgba(255,255,255,.95);border:2px dashed #7d62cc;border-radius:20px;padding:20px;}
+/* ---------- uploader (readable in any Streamlit theme) ---------- */
+[data-testid="stFileUploader"] section {background:rgba(255,255,255,.95);border:2px dashed #7d62cc;border-radius:22px;padding:22px;transition:all .25s;}
+[data-testid="stFileUploader"] section:hover {border-color:#00c2e0;box-shadow:0 0 0 5px rgba(125,98,204,.12);}
 [data-testid="stFileUploader"] section, [data-testid="stFileUploader"] section * , [data-testid="stFileUploader"] small {color:#3b3556 !important;}
-[data-testid="stFileUploader"] button {background:#2e2166 !important;border:none !important;border-radius:12px !important;}
+[data-testid="stFileUploader"] button {background:linear-gradient(135deg,#2e2166,#5b3fa6) !important;border:none !important;border-radius:12px !important;}
 [data-testid="stFileUploader"] button, [data-testid="stFileUploader"] button * {color:#fff !important;}
 [data-testid="stFileUploaderFile"], [data-testid="stFileUploaderFile"] > div {background:#f1ecfb !important;border-radius:12px;}
 [data-testid="stFileUploaderFile"] *, [data-testid="stFileUploaderFileName"] {color:#1b1535 !important;}
@@ -117,12 +160,14 @@ footer, #MainMenu {visibility:hidden;}
 [data-testid="stFileUploaderDeleteBtn"] button * {color:#5b3fa6 !important;}
 .stCheckbox label, .stCheckbox label * {color:#1b1535 !important;}
 
-/* floating chatbot button, bottom-right corner */
+.foot {text-align:center;color:#7a7493;font-size:.85rem;margin:26px 0 0;}
+
+/* ---------- floating chatbot button, bottom-right corner ---------- */
 div[data-testid="stPopover"] {position:fixed !important;bottom:26px;right:26px;z-index:9999;width:auto !important;}
-div[data-testid="stPopover"] > div > button {width:68px;height:68px;border-radius:50%;
+div[data-testid="stPopover"] > div > button {width:70px;height:70px;border-radius:50%;
   background:linear-gradient(135deg,#5b3fa6,#8b6fe0) !important;border:3px solid #fff !important;
   box-shadow:0 12px 30px rgba(60,40,120,.5);animation:pulse 2.8s infinite;}
-div[data-testid="stPopover"] > div > button p {color:#fff !important;font-size:1.8rem;}
+div[data-testid="stPopover"] > div > button p {color:#fff !important;font-size:1.85rem;}
 div[data-testid="stPopover"] > div > button svg, div[data-testid="stPopover"] > div > button span[data-testid="stIconMaterial"] {display:none;}
 
 /* chat window – forced light so every message is readable */
@@ -141,21 +186,21 @@ div[data-testid="stPopoverBody"] input::placeholder {color:#8a84a3 !important;}
 div[data-testid="stPopoverBody"] [data-baseweb="input"], div[data-testid="stPopoverBody"] [data-baseweb="base-input"] {background:#f4f1fb !important;border-radius:12px;}
 div[data-testid="stPopoverBody"] button {background:linear-gradient(135deg,#5b3fa6,#7d62cc) !important;border:none !important;border-radius:12px !important;}
 div[data-testid="stPopoverBody"] button, div[data-testid="stPopoverBody"] button * {color:#ffffff !important;}
-@media (max-width:700px){.hero{flex-direction:column;text-align:center;padding:30px;} .hero h1{font-size:2.3rem;}
-  div[data-testid="stPopoverBody"]{min-width:88vw;}}
+@media (max-width:700px){.hero{flex-direction:column;text-align:center;padding:30px;} .hero h1{font-size:2.4rem;}
+  .pring{width:270px;height:270px;} div[data-testid="stPopoverBody"]{min-width:88vw;}}
 </style>
 """, unsafe_allow_html=True)
 
 st.markdown("""
-<div class="hero">
+<div class="hero"><div class="grid"></div>
   <div><span class="tag">AI · BRAIN MRI ANALYSIS</span><h1>NeuroScan AI</h1>
-  <p>Upload a brain MRI slice and see which tumor type the model finds most similar –
-  with a score for every type, live charts and an AI assistant to explain the result.</p></div>
+  <p>Upload a brain MRI slice and watch the AI scan it, score every tumor type and explain the result with live charts.</p>
+  <div class="hstats"><span>🧬 Deep CNN</span><span>⚡ ~6 s scan</span><span>📊 Live charts</span><span>💬 AI assistant</span></div></div>
   <div class="ring"><div class="in"><div class="core">🧠</div></div></div>
 </div>
 <div class="steps">
   <div class="step"><b>1</b><span>Upload a brain MRI</span></div>
-  <div class="step"><b>2</b><span>AI checks &amp; analyses it</span></div>
+  <div class="step"><b>2</b><span>AI scans &amp; analyses it</span></div>
   <div class="step"><b>3</b><span>See scores &amp; charts</span></div>
   <div class="step"><b>4</b><span>Ask NeuroBot 💬</span></div>
 </div>
@@ -176,16 +221,8 @@ TYPE_INFO = {
                 "No tumor pattern was found by the model. This is not a medical clearance – a doctor must confirm.", "Low"),
 }
 
-ALL_TYPES = [
-    ("Glioma", "Starts in glial cells; includes astrocytoma and glioblastoma.", "glioma"),
-    ("Meningioma", "Arises from the membranes covering the brain; mostly benign.", "meningioma"),
-    ("Pituitary Tumor", "Grows in the pituitary gland; affects hormones and vision.", "pituitary"),
-    ("Medulloblastoma", "Fast-growing tumor of the cerebellum, mostly in children.", None),
-    ("Schwannoma", "Benign tumor of nerve sheath cells, e.g. acoustic neuroma near the ear nerve.", None),
-    ("Ependymoma", "Develops from cells lining the brain's ventricles or spinal canal.", None),
-    ("CNS Lymphoma", "A lymphoma that starts in the brain or spinal cord.", None),
-    ("Brain Metastasis", "Cancer that spread to the brain from another organ such as lung or breast.", None),
-]
+STAGES = [("Preprocessing the image", 0.12), ("Verifying it is a brain MRI", 0.30), ("Extracting deep features", 0.52),
+          ("Running the neural network", 0.74), ("Calculating class scores", 0.92), ("Building your report", 1.0)]
 
 
 def norm(name):
@@ -258,6 +295,32 @@ def img_to_b64(img, size=700):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def preview_html(img, scanning):
+    extra = '<div class="tint"></div><div class="scanline"></div>' if scanning else ""
+    pill = ('<span class="pill busy">Scanning in progress…</span>' if scanning
+            else '<span class="pill ok">✓ Scan complete</span>')
+    return (f'<div class="ph"><div class="pring {"busy" if scanning else ""}"><div class="pin">{extra}'
+            f'<img src="data:image/jpeg;base64,{img_to_b64(img)}"/></div></div>{pill}</div>'
+            f'<div class="cap">{img.size[0]} × {img.size[1]} pixels. This circle is a preview; '
+            f'the model reads the whole image.</div>')
+
+
+def scan_card(pct):
+    items = ""
+    active_done = False
+    for label, end in STAGES:
+        if pct >= end:
+            items += f'<li class="done"><b>✓</b>{label}</li>'
+        elif not active_done:
+            items += f'<li class="now"><b>●</b>{label}…</li>'
+            active_done = True
+        else:
+            items += f'<li><b>○</b>{label}</li>'
+    return (f'<div class="card static"><div class="res-name" style="font-size:2.1rem">Scanning your MRI…</div>'
+            f'<div class="res-score">{int(pct * 100)}% complete</div>'
+            f'<div class="pbar"><div style="width:{pct * 100:.0f}%"></div></div><ul class="stl">{items}</ul></div>')
+
+
 try:
     model = load_model()
     classes = load_class_names()
@@ -322,30 +385,44 @@ def plot(fig):
 
 # ------------------------------------------------------------------ main
 context = "No scan analysed yet."
+file_key = None
 left, right = st.columns([1, 1.05], gap="large")
 run = False
 
 with left:
     st.markdown('<div class="sec">Your MRI scan</div>', unsafe_allow_html=True)
     up = st.file_uploader("MRI", type=["jpg", "jpeg", "png"], label_visibility="collapsed")
+    scanning = False
     if up:
+        file_key = f"{up.name}-{up.size}"
+        scanning = st.session_state.get("scanned") != file_key
         img = Image.open(up)
-        color = colorfulness(img)
-        mri_like = color < MAX_COLORFUL
-        st.markdown(f'<div class="ph"><div class="pring"><div class="pin"><div class="scanline"></div>'
-                    f'<img src="data:image/jpeg;base64,{img_to_b64(img)}"/></div></div></div>'
-                    f'<div class="cap">{img.size[0]} × {img.size[1]} pixels. This circle is a preview; '
-                    f'the model reads the whole image.</div>', unsafe_allow_html=True)
-        run = mri_like
-        if not mri_like:
-            run = st.checkbox("Analyse anyway (not recommended)", value=False)
+        st.markdown(preview_html(img, scanning), unsafe_allow_html=True)
+        if not scanning:
+            run = colorfulness(img) < MAX_COLORFUL
+            if not run:
+                run = st.checkbox("Analyse anyway (not recommended)", value=False)
+    else:
+        st.session_state.pop("scanned", None)
 
-if up and not run:
+if up and scanning:
+    # ---- 5-7 second scanning phase (the scan line runs on the image), then rerun to show the result
+    with right:
+        st.markdown('<div class="sec">Analysis</div>', unsafe_allow_html=True)
+        slot = st.empty()
+        steps = 60
+        for i in range(steps + 1):
+            slot.markdown(scan_card(i / steps), unsafe_allow_html=True)
+            time.sleep(SCAN_SECONDS / steps)
+    st.session_state["scanned"] = file_key
+    st.rerun()
+
+elif up and not run:
     context = "The user uploaded an image that does not look like a brain MRI scan, so no prediction was made."
     st.session_state["context"] = context
     with right:
         st.markdown('<div class="sec">Result</div>', unsafe_allow_html=True)
-        st.markdown('<div class="card"><div class="res-name" style="font-size:2rem">Not a brain MRI</div>'
+        st.markdown('<div class="card"><div class="res-name mid" style="font-size:2.2rem">Not a brain MRI</div>'
                     '<div class="res-score">No prediction made</div>'
                     '<div class="res-desc">This image looks like a normal colour photo, not a brain MRI slice. '
                     'The model only understands grayscale brain MRI scans, so any answer for other pictures '
@@ -372,7 +449,7 @@ elif up and run:
 
     with right:
         st.markdown('<div class="sec">Result</div>', unsafe_allow_html=True)
-        st.markdown(f'<div class="card"><div class="res-name">{title}</div>'
+        st.markdown(f'<div class="card"><div class="res-name {level}">{title}</div>'
                     f'<div class="res-score">Model score {vals[top]:.2f}%</div>'
                     f'<div class="res-desc">{desc}</div><div class="note {level}">{note}</div></div>',
                     unsafe_allow_html=True)
@@ -380,15 +457,15 @@ elif up and run:
         for rank, i in enumerate(order):
             color_ = PURPLE if rank == 0 else PURPLE_L
             rows += (f'<div class="row {"top" if rank == 0 else ""}"><div class="t"><span>{names[i]}</span>'
-                     f'<span>{vals[i]:.2f}%</span></div><div class="track"><div class="fill" '
+                     f'<span>{vals[i]:.2f}%</span></div><div class="track"><div class="fill {"top" if rank == 0 else ""}" '
                      f'style="width:{max(vals[i], 0.6):.2f}%;background:{color_}"></div></div></div>')
         st.markdown(f'<div class="sec">All {len(vals)} scores</div><div class="card">{rows}</div>',
                     unsafe_allow_html=True)
 
-    st.markdown(f'<div class="chips"><div class="chip"><small>Top class</small><b>{names[top]}</b></div>'
-                f'<div class="chip"><small>Confidence</small><b>{vals[top]:.1f}%</b></div>'
-                f'<div class="chip"><small>Attention level</small><b>{risk}</b></div>'
-                f'<div class="chip"><small>Classes checked</small><b>{len(vals)}</b></div></div>',
+    st.markdown(f'<div class="chips"><div class="chip"><i>🧠</i><small>Top class</small><b>{names[top]}</b></div>'
+                f'<div class="chip"><i>🎯</i><small>Confidence</small><b>{vals[top]:.1f}%</b></div>'
+                f'<div class="chip"><i>🩺</i><small>Attention level</small><b>{risk}</b></div>'
+                f'<div class="chip"><i>🧬</i><small>Classes checked</small><b>{len(vals)}</b></div></div>',
                 unsafe_allow_html=True)
 
     c1, c2 = st.columns([1.35, 1], gap="large")
@@ -421,27 +498,16 @@ elif up and run:
                + ". All scores: " + ", ".join(f"{n}: {v:.1f}%" for n, v in zip(names, vals)))
     st.session_state["context"] = context
 
-    # Types guide – only shown AFTER a scan has been analysed
-    detected = {norm(c) for c in classes}
-    st.markdown('<div class="sec" style="margin-top:14px">Brain tumor types guide</div>', unsafe_allow_html=True)
-    cols = st.columns(4, gap="medium")
-    for i, (name, text, key) in enumerate(ALL_TYPES):
-        can = key is not None and any(key in d for d in detected)
-        badge = '<span class="badge y">Detected by this model</span>' if can else '<span class="badge n">Info only</span>'
-        with cols[i % 4]:
-            st.markdown(f'<div class="tcard {"det" if can else ""}"><h4>{name}</h4><p>{text}</p>{badge}</div>',
-                        unsafe_allow_html=True)
-            st.write("")
-
 else:
     st.session_state["context"] = context
     with right:
         st.markdown('<div class="sec">Result</div>', unsafe_allow_html=True)
-        st.markdown('<div class="card"><div class="res-name" style="font-size:1.7rem">Waiting for a scan…</div>'
-                    '<div class="res-desc">Upload a brain MRI image (JPG or PNG) on the left. You will see the '
-                    'predicted tumor type, a score for every type and several charts.</div></div>',
-                    unsafe_allow_html=True)
+        st.markdown('<div class="card"><div class="res-name" style="font-size:1.8rem">Waiting for a scan…</div>'
+                    '<div class="res-desc">Upload a brain MRI image (JPG or PNG) on the left. The AI will scan it '
+                    'for about 6 seconds, then show the predicted tumor type, a score for every type and '
+                    'several charts.</div></div>', unsafe_allow_html=True)
 
-st.caption("⚠️ Educational project only – not a medical device. Always consult a qualified doctor for diagnosis.")
+st.markdown('<div class="foot">⚠️ Educational project only – not a medical device. '
+            'Always consult a qualified doctor for diagnosis.</div>', unsafe_allow_html=True)
 
 render_chatbot(st.session_state.get("context", context))
