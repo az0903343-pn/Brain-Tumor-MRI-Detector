@@ -229,6 +229,11 @@ def norm(name):
     return str(name).lower().replace(" ", "").replace("_", "").replace("-", "")
 
 
+def is_not_mri(name):
+    """The extra class added when the model is retrained with 'not_mri' images."""
+    return norm(name) in ("notmri", "nonmri", "notbrain", "notbrainmri", "other", "others", "nomri", "invalid")
+
+
 def is_normal(name):
     n = norm(name)
     return n in ("notumor", "normal", "healthy", "no") or ("no" in n and "tumor" in n)
@@ -328,6 +333,9 @@ except Exception as e:
     st.error(f"Model ya class_names.json load nahi hui: {e}")
     st.stop()
 
+# True when the retrained 5-class model (with a 'not_mri' class) is used; otherwise the colour check is the fallback
+GATE = any(is_not_mri(c) for c in classes)
+
 
 # ------------------------------------------------------------------ charts
 def style(fig, h=320):
@@ -399,8 +407,16 @@ with left:
         img = Image.open(up)
         st.markdown(preview_html(img, scanning), unsafe_allow_html=True)
         if not scanning:
-            run = colorfulness(img) < MAX_COLORFUL
-            if not run:
+            probs_all = model.predict(preprocess(img, model), verbose=0)[0]
+            if len(probs_all) == 1:
+                probs_all = np.array([1 - probs_all[0], probs_all[0]])
+            if GATE:
+                j = int(np.argmax(probs_all))
+                rejected = j < len(classes) and is_not_mri(classes[j])
+            else:
+                rejected = colorfulness(img) >= MAX_COLORFUL
+            run = not rejected
+            if rejected:
                 run = st.checkbox("Analyse anyway (not recommended)", value=False)
     else:
         st.session_state.pop("scanned", None)
@@ -424,22 +440,24 @@ elif up and not run:
         st.markdown('<div class="sec">Result</div>', unsafe_allow_html=True)
         st.markdown('<div class="card"><div class="res-name mid" style="font-size:2.2rem">Not a brain MRI</div>'
                     '<div class="res-score">No prediction made</div>'
-                    '<div class="res-desc">This image looks like a normal colour photo, not a brain MRI slice. '
-                    'The model only understands grayscale brain MRI scans, so any answer for other pictures '
-                    '(fruits, people, objects) would be meaningless.</div>'
+                    '<div class="res-desc">The AI checked this image and it does not look like a brain MRI scan. '
+                    'The model only understands brain MRI slices, so any tumor answer for other pictures '
+                    '(fruits, people, objects, drawings) would be meaningless.</div>'
                     '<div class="note mid">Please upload a clear brain MRI image (JPG or PNG).</div></div>',
                     unsafe_allow_html=True)
 
 elif up and run:
-    probs = model.predict(preprocess(img, model), verbose=0)[0]
-    if len(probs) == 1:
-        probs = np.array([1 - probs[0], probs[0]])
-    names = [pretty(classes[i]) if i < len(classes) else f"Class {i}" for i in range(len(probs))]
-    raw = [classes[i] if i < len(classes) else f"class{i}" for i in range(len(probs))]
+    # keep only the tumor classes (drop the 'not_mri' class) and re-normalise them to 100 %
+    keep = [i for i in range(len(probs_all)) if not (GATE and i < len(classes) and is_not_mri(classes[i]))]
+    sub = np.asarray(probs_all)[keep]
+    raw_top = float(sub.max()) * 100
+    probs = sub / max(float(sub.sum()), 1e-9)
+    names = [pretty(classes[i]) if i < len(classes) else f"Class {i}" for i in keep]
+    raw = [classes[i] if i < len(classes) else f"class{i}" for i in keep]
     vals = [float(p) * 100 for p in probs]
     top = int(np.argmax(vals))
     title, desc, level, note, risk = info_for(raw[top])
-    uncertain = vals[top] < MIN_CONFIDENCE
+    uncertain = raw_top < MIN_CONFIDENCE
     if uncertain:
         title, desc, level, risk = ("Uncertain result",
                                     f"The model is not sure. Its best guess is {names[top]} ({vals[top]:.1f}%), "
